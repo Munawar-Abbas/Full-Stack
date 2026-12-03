@@ -1,0 +1,52 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
+import { CartService } from '../cart/cart.service';
+import { CartItem } from '../cart/entities/cart-item.entity';
+import { CreateOrderDto } from './dto/create-order.dto';
+import { OrderItem } from './entities/order-item.entity';
+import { Order } from './entities/order.entity';
+
+@Injectable()
+export class OrdersService {
+  constructor(
+    @InjectRepository(Order)
+    private readonly ordersRepo: Repository<Order>,
+    private readonly cartService: CartService,
+    private readonly dataSource: DataSource,
+  ) {}
+
+  async placeOrder(body: CreateOrderDto) {
+    const { name, phone, address, payment } = body;
+
+    const cart = await this.cartService.getCart();
+    if (cart.items.length === 0) throw new BadRequestException('Cart is empty');
+
+    return this.dataSource.transaction(async (manager) => {
+      const order = manager.create(Order, {
+        name,
+        phone,
+        address,
+        payment: payment || 'Cash on delivery',
+        total: cart.total,
+        items: cart.items.map((item) =>
+          manager.create(OrderItem, {
+            productId: item.productId,
+            productName: item.product.name,
+            price: item.product.price,
+            qty: item.qty,
+            subtotal: item.subtotal,
+          }),
+        ),
+      });
+
+      const savedOrder = await manager.save(Order, order);
+      await manager.createQueryBuilder().delete().from(CartItem).execute(); // order ke baad cart khali
+      return savedOrder;
+    });
+  }
+
+  findAll() {
+    return this.ordersRepo.find({ order: { id: 'DESC' } });
+  }
+}
